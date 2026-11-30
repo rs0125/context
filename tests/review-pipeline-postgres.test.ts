@@ -231,6 +231,13 @@ describe.skipIf(!connection)('review reporting on isolated PostgreSQL', () => {
     expect(JSON.stringify([result,history,ai])).not.toMatch(/private-|9876543210|owner@example/);
     expect(await hashSource()).toBe(beforeHash);
   });
+  it('preserves summary, search and detail facts across independent read transactions', async () => {
+    for (const [path, query] of [
+      ['reviews/summary', ''], ['reviews/summary', 'report=ai_outcomes'],
+      ['reviews/summary', 'report=activity&date_from=2026-10-02&date_to=2026-10-02'],
+      ['reviews', 'limit=1'], ['reviews/warehouses/1', ''], ['reviews/warehouses/1', 'section=history'],
+    ]) expect(await run(path, query)).toEqual(await run(path, query));
+  });
   it('bounds large field and history collections without skipping sub-millisecond events', async () => {
     const first=await detail(5,'run_id=pilot'), next=await detail(5,`run_id=pilot&cursor=${first.nextCursor}`);
     expect(first.fields).toHaveLength(25);

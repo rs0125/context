@@ -24,6 +24,19 @@ function harness(options: { admin?: boolean; analyst?: boolean; granted?: boolea
 const read = (path: string, deps: Parameters<typeof handleApiRequest>[2], method = 'GET') =>
   handleApiRequest(new Request(`https://context.example.test/api/v1/${path}`, { method }), path.split('?')[0].split('/'), deps);
 describe('review pipeline live REST permissions', () => {
+  it('keeps unchanged report data stable while the envelope retrieval time advances', async () => {
+    vi.useFakeTimers();
+    try {
+      const h = harness();
+      vi.setSystemTime(new Date('2026-12-01T00:00:00Z'));
+      const first = await (await read('reviews', h.deps)).json();
+      vi.setSystemTime(new Date('2026-12-01T00:00:10Z'));
+      const next = await (await read('reviews', h.deps)).json();
+      expect(first.data).toBeDefined();
+      expect(next.data).toEqual(first.data);
+      expect(next.meta.generatedAt).not.toBe(first.meta.generatedAt);
+    } finally { vi.useRealTimers(); }
+  });
   it.each([{ analyst: true, admin: false }, { analyst: false, admin: true }])('allows current admin or Analyst with an explicit scope: %j', async access => {
     const h = harness(access);
     const response = await read('reviews', h.deps);

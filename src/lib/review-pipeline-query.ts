@@ -95,7 +95,7 @@ export function validateReviewRequest(path: string[], query: URLSearchParams, no
 const count = z.number().int().nonnegative();
 const timestamp = z.string().datetime().nullable();
 const base = {
-  source: z.literal('wag_review_pipeline'), read_only: z.literal(true), snapshot_at: z.string().datetime(),
+  source: z.literal('wag_review_pipeline'), read_only: z.literal(true),
   timezone: z.literal('Asia/Kolkata'), guidance: z.string(),
   query_context: z.object({ filters: z.record(z.string(), z.union([z.string(), z.number()])), date_basis: z.enum(['current_state', 'event_time', 'current_evaluation_decisions']), start_at: timestamp, end_before: timestamp }),
 };

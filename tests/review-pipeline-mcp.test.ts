@@ -10,7 +10,7 @@ vi.mock('../src/lib/prompts', () => ({ loadPromptValues: async () => ({}) }));
 const origin = 'https://context.example.test';
 const names = ['review_pipeline_summary', 'search_warehouse_reviews', 'read_warehouse_review'];
 const now = '2026-11-05T12:00:00.000Z';
-const base = { source: 'wag_review_pipeline', read_only: true, snapshot_at: now, timezone: 'Asia/Kolkata', guidance: 'Missing history is unknown.',
+const base = { source: 'wag_review_pipeline', read_only: true, timezone: 'Asia/Kolkata', guidance: 'Missing history is unknown.',
   query_context: { filters: {}, date_basis: 'current_state', start_at: null, end_before: null } };
 const counts = { records: 1, warehouses: 1, native_reviews: 1, ai_evaluations: 0, active_fields: 1, employee_fields: 1, reviewer_fields: 0,
   verified_fields: 0, cancelled_fields: 0, ai_origin_fields: 0, human_origin_fields: 1, unknown_origin_fields: 0,

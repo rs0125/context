@@ -32,7 +32,9 @@ function queueWhere(input: ReviewFilters, bind: (v: unknown) => string, now: Dat
 }
 function context(input: ReviewRequest['input'], basis: 'current_state' | 'event_time' | 'current_evaluation_decisions', now: Date) {
   const dates = reviewDates('date_from' in input ? input : {}, now);
-  return { source: 'wag_review_pipeline' as const, read_only: true as const, snapshot_at: now.toISOString(), timezone: 'Asia/Kolkata' as const,
+  // Retrieval time already lives in the API envelope's meta.generatedAt.
+  // Keep report data stable so a repeated read can verify unchanged facts.
+  return { source: 'wag_review_pipeline' as const, read_only: true as const, timezone: 'Asia/Kolkata' as const,
     guidance: REVIEW_GUIDANCE, query_context: { date_basis: basis, start_at: dates.start_at, end_before: dates.end_before,
       filters: Object.fromEntries(Object.entries(input).filter(([key, value]) => value !== undefined && !['cursor','limit'].includes(key))) } };
 }
