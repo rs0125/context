@@ -1,4 +1,6 @@
 import { MAX_MCP_BODY_BYTES } from './mcp-limits';
+import { reviewSummaryInput, reviewSearchInput, reviewDetailInput,
+  reviewSummaryOutput, reviewSearchOutput, reviewDetailOutput } from './review-pipeline-query';
 import { CALL_PERFORMANCE_SCOPE, callCapabilitiesInput, callSummaryInput, callSearchInput, callDetailInput,
   callCapabilitiesOutput, callSummaryOutput, callSearchOutput, callDetailOutput } from './call-performance-query';
 import { toolRegistrar } from './tools/registry';
@@ -233,7 +235,7 @@ function registerTools(server: McpServer, key: KeyRegistration, request: Request
     // Precise locations and user-supplied Maps links must not enter citations.
     if (path[0] === 'locations') citation.search = '';
     // Caller work emails and cursors are unnecessary in shareable citations.
-    if (path[0] === 'calls') citation.search = '';
+    if (path[0] === 'calls' || path[0] === 'reviews') citation.search = '';
     if (path[0] === 'warehouses' && !response.ok && body.error && typeof body.error === 'object'
       && (body.error as { code?: string }).code === 'UPLOADER_NAME_AMBIGUOUS') {
       body.error = { ...body.error, recovery: { retryable: false, action: 'correct_query',
@@ -459,6 +461,18 @@ function registerTools(server: McpServer, key: KeyRegistration, request: Request
     inputSchema: locationInputSchema, outputSchema: output(locationOutputSchema),
     annotations: { ...annotations, openWorldHint: true },
   }, args => call(name, ['locations', 'resolve'], args)));
+  registerTool('review_pipeline_summary', name => register(name, {
+    title: 'Summarize warehouse review progress', description: promptText('tool.review_pipeline_summary', prompts),
+    inputSchema: reviewSummaryInput, outputSchema: output(reviewSummaryOutput), annotations,
+  }, args => call(name, ['reviews', 'summary'], args)));
+  registerTool('search_warehouse_reviews', name => register(name, {
+    title: 'Find warehouse reviews', description: promptText('tool.search_warehouse_reviews', prompts),
+    inputSchema: reviewSearchInput, outputSchema: output(reviewSearchOutput), annotations,
+  }, args => call(name, ['reviews'], args)));
+  registerTool('read_warehouse_review', name => register(name, {
+    title: 'Read a warehouse review and history', description: promptText('tool.read_warehouse_review', prompts),
+    inputSchema: reviewDetailInput, outputSchema: output(reviewDetailOutput), annotations,
+  }, ({ warehouse_id, ...args }) => call(name, ['reviews', 'warehouses', String(warehouse_id)], args)));
   if (allowed(CALL_PERFORMANCE_SCOPE)) {
     registerTool('call_performance_capabilities', name => register(name, {
       title: 'Discover caller performance reports', description: promptText('tool.call_performance_capabilities', prompts),

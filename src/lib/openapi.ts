@@ -1,4 +1,6 @@
 import { GOOGLE_ADS_ACCOUNT_SECTIONS } from './google-ads-catalog';
+import { REVIEW_GUIDANCE, reviewSummaryInput, reviewSearchInput, reviewDetailInput,
+  reviewSummaryOutput, reviewSearchOutput, reviewDetailOutput } from './review-pipeline-query';
 import { CALL_PERFORMANCE_GUIDANCE, callCapabilitiesInput, callSummaryInput, callSearchInput, callDetailInput,
   callCapabilitiesOutput, callSummaryOutput, callSearchOutput, callDetailOutput } from './call-performance-query';
 import { WAREHOUSE_RECORDED_FIELD_NAMES } from './warehouse-recorded-context';
@@ -459,6 +461,15 @@ function callReportOperation(operationId: string, input: z.ZodObject, result: z.
     })), responses: jsonResponses('Current assignment evidence and source coverage.', false, z.toJSONSchema(result)) };
 }
 
+function reviewOperation(operationId: string, input: z.ZodObject, result: z.ZodType, detail = false) {
+  const schema = z.toJSONSchema(input);
+  return { tags: ['Review pipeline'], operationId,
+    description: `Requires current admin or Analyst access and reviews:read. ${REVIEW_GUIDANCE}`,
+    parameters: Object.entries(schema.properties ?? {}).map(([name, property]) => ({
+      name, in: detail && name === 'warehouse_id' ? 'path' : 'query', required: detail && name === 'warehouse_id', schema: property,
+    })), responses: jsonResponses('Read-only pipeline evidence from one database snapshot.', false, z.toJSONSchema(result)) };
+}
+
 /** Public, credential-free description of the read-only REST surface. */
 export function getOpenApiDocument() {
   return {
@@ -477,9 +488,13 @@ export function getOpenApiDocument() {
       { name: "CRM", description: "Requires crm:read and an active employee. Current roster Analysts (including administrators) can read all non-deleted mirrored leads without a linked Twenty identity. Other employees can read leads they created OR are assigned to, using a linked CRM user verified against live Twenty. Personal created/assigned views require that live identity for every role. Named-assignee filters only narrow these permissions. Incomplete or failed checks deny access. Mirror facts require a successful opportunity sync within 30 minutes." },
       { name: "Service", description: "Public service metadata without organisation records." },
       { name: 'Call performance', description: 'Read-only caller assignment workload and recorded outcomes. Current Analyst access and calls.performance:read are both required.' },
+      { name: 'Review pipeline', description: 'Read-only warehouse field reviews and AI findings. Current admin or Analyst access and reviews:read are both required.' },
       { name: "Analytics", description: "Read-only GA4 and Google Search Console aggregates. Requires analytics:read on the credential AND current Analyst access, inherited by roster administrators. Twenty administrator status alone does not grant analytics access. Sources are pinned by server configuration; clients cannot choose another property or supply Google credentials." },
     ],
     paths: {
+      '/reviews/summary': { get: reviewOperation('review_pipeline_summary', reviewSummaryInput, reviewSummaryOutput) },
+      '/reviews': { get: reviewOperation('search_warehouse_reviews', reviewSearchInput, reviewSearchOutput) },
+      '/reviews/warehouses/{warehouse_id}': { get: reviewOperation('read_warehouse_review', reviewDetailInput, reviewDetailOutput, true) },
       '/calls/capabilities': { get: callReportOperation('call_performance_capabilities', callCapabilitiesInput, callCapabilitiesOutput) },
       '/calls/summary': { get: callReportOperation('call_performance_summary', callSummaryInput, callSummaryOutput) },
       '/calls/assignments': { get: callReportOperation('search_call_assignments', callSearchInput, callSearchOutput) },

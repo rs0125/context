@@ -372,8 +372,8 @@ describe('MCP OAuth token lifecycle and employee isolation', () => {
   });
 
   it('advertises supported reads and explicit actions while defaulting to reads', () => {
-    const scopes = [...key.scopes, 'analytics:read', 'cms:read', 'calls.performance:read', 'gis:write', 'mail:drafts', 'crm.rfq:write', 'crm.notes:write', 'cms:write'];
-    expect(oauthScopes(undefined)).toEqual([...key.scopes, 'analytics:read', 'cms:read', 'calls.performance:read']);
+    const scopes = [...key.scopes, 'analytics:read', 'cms:read', 'calls.performance:read', 'reviews:read', 'gis:write', 'mail:drafts', 'crm.rfq:write', 'crm.notes:write', 'cms:write'];
+    expect(oauthScopes(undefined)).toEqual([...key.scopes, 'analytics:read', 'cms:read', 'calls.performance:read', 'reviews:read']);
     expect(oauthScopes(null)).not.toContain('gis:write');
     expect(oauthScopes(null)).not.toContain('mail:drafts');
     expect(oauthScopes(null)).not.toContain('crm.rfq:write');
