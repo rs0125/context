@@ -37,7 +37,8 @@ async function mockConsole(page: Page, options: { admin?: boolean; analyst?: boo
   const { admin = false, enabled = true, signedIn = true, conflict = false, employeeScopes = scopes, keyScopes = employeeScopes, entryPath = '/' } = options;
   let authenticated = signedIn;
   const mutations: { path: string; method: string; body: Record<string, unknown> | null }[] = [];
-  let key = { id: 'synthetic-key', token, expiresAt: options.expiresAt ?? '2026-10-25T00:00:00.000Z', scopes: keyScopes };
+  const futureExpiry = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
+  let key = { id: 'synthetic-key', token, expiresAt: options.expiresAt ?? futureExpiry, scopes: keyScopes };
   let currentPage = { ...fixturePage };
   const additionalPages = Array.from({ length: options.additionalPages ?? 0 }, (_, index) => ({ ...fixturePage,
     id: `reference-${index + 1}`, title: `Reference guide ${index + 1} — ${'Long synthetic document title '.repeat(3)}`,
