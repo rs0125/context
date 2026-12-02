@@ -109,8 +109,17 @@ describe('requirement preview', () => {
   it('reports no change without a hash when the deal already matches', async () => {
     const { deps } = fixture({ deal: { budget: '22 rs/sqft per month', stage: 'SITE_VISIT' } });
     const shown = await previewCrmRequirementUpdate(request, key, signal(), async () => {}, deps);
-    expect(shown).toMatchObject({ no_change: true, changes: [] });
+    expect(shown).toMatchObject({ no_change: true, changes: [], already_set: [{ field: 'budget' }, { field: 'stage' }] });
+    expect(shown.confirmation_text).toBe('Nothing would change: the deal already has these values. Already set, no change: Budget (22 rs/sqft per month), Stage (Site visit).');
     expect(shown).not.toHaveProperty('preview_hash');
+  });
+  it('names requested values the deal already has instead of dropping them silently', async () => {
+    // A new RFQ already starts at RFQ received; asking for that stage alongside a budget must say so.
+    const { deps } = fixture({ deal: { stage: 'RFQ_RECEIVED' } });
+    const shown = await withCrmTextPolicy('unredacted', () => previewCrmRequirementUpdate({ ...request, changes: { budget: '67 rs per sqft', stage: 'RFQ_RECEIVED' } }, key, signal(), async () => {}, deps));
+    expect(shown.changes.map(entry => entry.field)).toEqual(['budget']);
+    expect(shown.already_set).toEqual([{ field: 'stage', label: 'Stage', before: 'RFQ received', after: 'RFQ received' }]);
+    expect(shown.confirmation_text).toBe('*Update Test Logistics - 50000 sqft - Hoskote*\n• Budget: 20 rs/sqft per month → 67 rs per sqft\nAlready set, no change: Stage (RFQ received).\n\nA note recording this change will be added to the deal.');
   });
   it('refuses deals the employee neither owns, created nor is assigned to', async () => {
     const { deps } = fixture({ deal: { primaryAssigneeUserId: colleague } });

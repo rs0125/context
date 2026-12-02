@@ -12,7 +12,7 @@ import { CrmNoteClient } from './notes-client';
 import { CrmRequirementClient, requirementConfiguration } from './requirement-client';
 import {
   REQUIREMENT_ACTION, REQUIREMENT_EDIT_RULE, REQUIREMENT_FIELDS, REQUIREMENT_SCOPE, REQUIREMENT_STAGES, operationUuid, optionLabel, presentedDiff,
-  requireRequirementAccess, requirementAccess, requirementBefore, requirementConfirmationText, requirementDiff, requirementDisplay, requirementLogNote,
+  requireRequirementAccess, requirementAccess, requirementAlreadySetText, requirementBefore, requirementConfirmationText, requirementDiff, requirementDisplay, requirementLogNote,
   requirementPatch, requirementPreviewHash, requirementPreviewInputSchema, requirementProblems, requirementReadInputSchema,
   requirementUpdateInputSchema, resolveAssignees, samePreviewHash,
   type CrmMember, type RequirementChangeResult, type RequirementDiffEntry, type RequirementLiveRecord,
@@ -82,7 +82,7 @@ export async function readCrmRequirement(id: string, key: KeyRegistration, signa
   };
 }
 
-type Planned = { actor: Principal; current: RequirementLiveRecord; patch: Record<string, unknown>; members: CrmMember[]; access: string };
+type Planned = { actor: Principal; current: RequirementLiveRecord; patch: Record<string, unknown>; members: CrmMember[]; access: string; unchanged: string[] };
 /** Shared by preview and update so both compute the identical patch for the same version. */
 async function plan(deps: RequirementDependencies, input: { id: string; expected_updated_at: string; changes: Parameters<typeof requirementPatch>[0] },
   authorize: (client: PoolClient) => Promise<Principal>, signal: AbortSignal): Promise<Planned> {
@@ -95,13 +95,16 @@ async function plan(deps: RequirementDependencies, input: { id: string; expected
     throw new HttpError(409, 'CRM_REQUIREMENT_VERSION_CONFLICT', 'The deal changed after it was read. Read it again and prepare the change from its current values.');
   }
   const members = await deps.crm.members(signal);
-  const patch = requirementPatch(input.changes, current, resolveAssignees(input.changes, members));
-  return { actor, current, patch, members, access };
+  const unchanged: string[] = [];
+  const patch = requirementPatch(input.changes, current, resolveAssignees(input.changes, members), unchanged);
+  return { actor, current, patch, members, access, unchanged };
 }
 
 export type RequirementPreview = {
   id: string; url: string; name: string | null; expected_updated_at: string; your_access: string;
   no_change: boolean; changes: RequirementDiffEntry[]; confirmation_text: string;
+  /** Requested values the deal already has. */
+  already_set: RequirementDiffEntry[];
   /** Present only when something would change. */
   preview_hash?: string;
 };
@@ -112,14 +115,16 @@ export async function previewCrmRequirementUpdate(raw: unknown, key: KeyRegistra
   const parsed = requirementPreviewInputSchema.safeParse(raw);
   if (!parsed.success) throw new HttpError(422, 'CRM_REQUIREMENT_INVALID', 'Supply the deal ID, its exact updated_at and only the requested changes using the advertised fields.');
   const authorize = authorizer(deps, key, signal, revalidate);
-  const { actor, current, patch, members, access } = await plan(deps, parsed.data, authorize, signal);
+  const { actor, current, patch, members, access, unchanged } = await plan(deps, parsed.data, authorize, signal);
   sameActor(await deps.readTransaction(authorize), actor);
+  const alreadySet = presentedDiff(requirementDiff(current, Object.fromEntries(unchanged.map(field => [field, current[field]])), directory(members)));
   const base = { id: current.id, url: rfqRecordUrl(current.id, origin), name: shown(current.name, 200), expected_updated_at: current.updatedAt, your_access: access };
   if (!Object.keys(patch).length) {
-    return { ...base, no_change: true, changes: [], confirmation_text: 'Nothing would change: the deal already has these values.' };
+    return { ...base, no_change: true, changes: [], already_set: alreadySet,
+      confirmation_text: `Nothing would change: the deal already has these values.${alreadySet.length ? ` ${requirementAlreadySetText(alreadySet)}` : ''}` };
   }
   const diff = presentedDiff(requirementDiff(current, patch, directory(members)));
-  return { ...base, no_change: false, changes: diff, confirmation_text: requirementConfirmationText(current.name, diff),
+  return { ...base, no_change: false, changes: diff, already_set: alreadySet, confirmation_text: requirementConfirmationText(current.name, diff, alreadySet),
     preview_hash: requirementPreviewHash(actor, current.id, current.updatedAt, patch, deps.env) };
 }
 

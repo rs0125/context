@@ -187,8 +187,9 @@ export function sameNativeValue(field: string, actual: unknown, expected: unknow
 }
 
 /** Changed native fields only. A requested value the deal already has is dropped, so the preview shows real changes. */
+/** `unchanged` collects requested fields the deal already has; they are dropped from the patch. */
 export function requirementPatch(changes: RequirementChanges, current: RequirementLiveRecord,
-  assignees: { primary?: string | null; secondary?: string | null }): Record<string, unknown> {
+  assignees: { primary?: string | null; secondary?: string | null }, unchanged: string[] = []): Record<string, unknown> {
   const { priority, stage, reason_for_deal_lost, next_follow_up, last_contacted, primary_assignee, secondary_assignee, ...details } = changes;
   const patch = rfqChangesPayload(details, current as Parameters<typeof rfqChangesPayload>[1]);
   if (reason_for_deal_lost !== undefined) patch.reasonForDealLost = reason_for_deal_lost;
@@ -206,7 +207,7 @@ export function requirementPatch(changes: RequirementChanges, current: Requireme
   if (secondary_assignee !== undefined) patch.secondaryAssigneeUserId = assignees.secondary ?? null;
   for (const [field, value] of Object.entries(patch)) {
     if (!(REQUIREMENT_FIELDS as readonly string[]).includes(field)) throw new HttpError(422, 'CRM_REQUIREMENT_CHANGE_INVALID', 'This field cannot be changed here.');
-    if (sameNativeValue(field, current[field], value)) delete patch[field];
+    if (sameNativeValue(field, current[field], value)) { delete patch[field]; unchanged.push(field); }
   }
   const primary = Object.hasOwn(patch, 'primaryAssigneeUserId') ? patch.primaryAssigneeUserId : current.primaryAssigneeUserId;
   const secondary = Object.hasOwn(patch, 'secondaryAssigneeUserId') ? patch.secondaryAssigneeUserId : current.secondaryAssigneeUserId;
@@ -304,9 +305,14 @@ export function requirementLogNote(diff: RequirementDiffEntry[], requester: stri
   return { title, body };
 }
 /** Text Ramesh shows verbatim before asking for `confirm CODE`. */
-export function requirementConfirmationText(name: string, diff: RequirementDiffEntry[]): string {
+/** Requested values the deal already has, so the employee sees they were not silently dropped. */
+export function requirementAlreadySetText(alreadySet: RequirementDiffEntry[]): string {
+  return alreadySet.length ? `Already set, no change: ${alreadySet.map(entry => `${entry.label} (${entry.before ?? 'empty'})`).join(', ')}.` : '';
+}
+export function requirementConfirmationText(name: string, diff: RequirementDiffEntry[], alreadySet: RequirementDiffEntry[] = []): string {
   const deal = crmText(name, { maxCharacters: 200 }).text ?? 'this deal';
-  return `*Update ${deal}*\n${diff.map(entry => `• ${entry.label}: ${entry.before ?? '(empty)'} → ${entry.after ?? '(empty)'}`).join('\n')}\n\nA note recording this change will be added to the deal.`;
+  const unchanged = requirementAlreadySetText(alreadySet);
+  return `*Update ${deal}*\n${diff.map(entry => `• ${entry.label}: ${entry.before ?? '(empty)'} → ${entry.after ?? '(empty)'}`).join('\n')}${unchanged ? `\n${unchanged}` : ''}\n\nA note recording this change will be added to the deal.`;
 }
 
 // ---------------------------------------------------------------------------
