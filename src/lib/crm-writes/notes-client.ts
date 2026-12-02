@@ -6,7 +6,8 @@ import { HttpError } from '../errors';
 import { crmWriteConnectionConfiguration, verifyCrmCreator, MAX_RFQ_RESPONSE_BYTES } from './client';
 import type { CrmCreator } from './rfq';
 import { rfqVersionSchema } from './changes';
-import { noteContentSchema, noteLiveSchema, type NoteContent, type NoteLive } from './notes';
+import { noteContentSchema, noteLiveSchema, verifiedPlainNote, type NoteContent, type NoteLive } from './notes';
+export { verifiedPlainNote };
 
 const uuid = z.string().uuid();
 const targetSchema = z.object({ id: uuid, noteId: uuid, targetOpportunityId: uuid.nullable(),
@@ -19,7 +20,6 @@ export type NoteMutationResult = { outcome: 'created' | 'updated' | 'deleted'; r
 const unknown = (): NoteMutationResult => ({ outcome: 'outcome_unknown' });
 const conflict = (): NoteMutationResult => ({ outcome: 'rejected', code: 'CRM_NOTE_VERSION_CONFLICT' });
 function unavailable(): never { throw new HttpError(503, 'CRM_NOTE_UNAVAILABLE', 'The current note and its deal link could not be verified.'); }
-function incompatible(): never { throw new HttpError(409, 'CRM_NOTE_FORMAT_UNSUPPORTED', 'This note contains formatting or content that cannot safely be edited here. Open it in CRM.'); }
 export function crmNotesConfiguration(env: Partial<NodeJS.ProcessEnv> = process.env) {
   if (env.CONTEXT_CRM_NOTES_ENABLED !== 'true') throw new HttpError(503, 'CRM_NOTES_DISABLED', 'CRM note writing is not enabled.');
   return crmWriteConnectionConfiguration(env);
@@ -41,38 +41,6 @@ export function noteBodyPayload(body: string) {
   return { markdown: body, blocknote: JSON.stringify(body.split('\n').map(line => ({ id: randomUUID(), type: 'paragraph',
     content: [{ type: 'text', text: line, styles: {} }], children: [] }))) };
 }
-/** Refuse formatted/media notes rather than flattening or losing their editor content. */
-export function verifiedPlainNote(record: z.infer<typeof noteLiveSchema>): NoteContent {
-  let blocks: unknown;
-  try { blocks = JSON.parse(record.bodyV2.blocknote ?? 'null'); } catch { incompatible(); }
-  if (!Array.isArray(blocks) || !blocks.length || blocks.length > 2001) incompatible();
-  const lines: string[] = [];
-  for (const value of blocks) {
-    if (!value || typeof value !== 'object' || Array.isArray(value)) incompatible();
-    const block = value as Record<string, unknown>;
-    if (block.type !== 'paragraph' || !Array.isArray(block.content) || (block.children !== undefined && (!Array.isArray(block.children) || block.children.length))
-      || Object.keys(block).some(key => !['id', 'type', 'content', 'children', 'props'].includes(key))) incompatible();
-    if (block.props !== undefined) {
-      if (!block.props || typeof block.props !== 'object' || Array.isArray(block.props)) incompatible();
-      const defaults: Record<string, unknown> = { textColor: 'default', backgroundColor: 'default', textAlignment: 'left' };
-      if (Object.entries(block.props).some(([key, value]) => !Object.hasOwn(defaults, key) || defaults[key] !== value)) incompatible();
-    }
-    let line = '';
-    for (const value of block.content) {
-      if (!value || typeof value !== 'object' || Array.isArray(value)) incompatible();
-      const span = value as Record<string, unknown>;
-      if (span.type !== 'text' || typeof span.text !== 'string' || Object.keys(span).some(key => !['type', 'text', 'styles'].includes(key))
-        || (span.styles !== undefined && (!span.styles || typeof span.styles !== 'object' || Array.isArray(span.styles) || Object.keys(span.styles).length))) incompatible();
-      line += span.text;
-    }
-    lines.push(line);
-  }
-  if (lines.join('\n') !== record.bodyV2.markdown) incompatible();
-  const content = noteContentSchema.safeParse({ title: record.title, body: record.bodyV2.markdown });
-  if (!content.success) incompatible();
-  return content.data;
-}
-
 async function json(response: Response, limit = 128_000): Promise<unknown> {
   if (response.redirected || !response.body) unavailable();
   const length = response.headers.get('content-length');
@@ -174,18 +142,33 @@ export class CrmNoteClient {
       const payload = { id: noteId, title: content.title, bodyV2: noteBodyPayload(content.body),
         createdBy: { source: 'MANUAL', workspaceMemberId: creator.id, name: creator.name } };
       const response = await this.request('/rest/notes?depth=0', 'POST', signal, payload);
-      if (!response.ok) { await response.body?.cancel(); return rejectedResponse(response); }
-      const { data: { createNote: created } } = z.object({ data: z.object({ createNote: noteLiveSchema }) }).parse(await json(response));
-      if (response.status !== 201 || !sameId(created.id, noteId) || created.deletedAt !== null || created.createdBy.workspaceMemberId !== creator.id
-        || !sameContent(created, content)) return unknown();
+      let created: z.infer<typeof noteLiveSchema>, existing: Target[] = [];
+      if (response.ok) {
+        ({ data: { createNote: created } } = z.object({ data: z.object({ createNote: noteLiveSchema }) }).parse(await json(response)));
+        if (response.status !== 201 || !sameId(created.id, noteId) || created.deletedAt !== null || created.createdBy.workspaceMemberId !== creator.id
+          || !sameContent(created, content)) return unknown();
+      } else {
+        await response.body?.cancel();
+        // A retry of a partly completed create finds its own note under the same ID: finish it, never adopt a different note.
+        let found: z.infer<typeof noteLiveSchema>;
+        try { found = await this.readRecord(noteId, signal); }
+        catch (error) { return error instanceof HttpError && error.status === 404 ? rejectedResponse(response) : unknown(); }
+        if (found.createdBy.workspaceMemberId !== creator.id || !sameContent(found, content)) return unknown();
+        created = found;
+        existing = await this.targets(noteId, signal);
+        if (existing.length > 1 || (existing.length === 1 && !matches(existing[0], noteId, dealId, targetId))) return unknown();
+      }
       // Once a note exists, every later failure is a partial/unknown outcome, never a clean rejection.
-      const linked = await this.request('/rest/noteTargets?depth=0', 'POST', signal, { id: targetId, noteId, targetOpportunityId: dealId,
-        createdBy: { source: 'MANUAL', workspaceMemberId: creator.id, name: creator.name } });
-      if (!linked.ok) { await linked.body?.cancel(); return unknown(); }
-      const target = z.object({ data: z.object({ createNoteTarget: targetSchema }) }).parse(await json(linked));
-      if (linked.status !== 201 || !matches(target.data.createNoteTarget, noteId, dealId, targetId)) return unknown();
+      let target = existing[0];
+      if (!target) {
+        const linked = await this.request('/rest/noteTargets?depth=0', 'POST', signal, { id: targetId, noteId, targetOpportunityId: dealId,
+          createdBy: { source: 'MANUAL', workspaceMemberId: creator.id, name: creator.name } });
+        if (!linked.ok) { await linked.body?.cancel(); return unknown(); }
+        target = z.object({ data: z.object({ createNoteTarget: targetSchema }) }).parse(await json(linked)).data.createNoteTarget;
+        if (linked.status !== 201 || !matches(target, noteId, dealId, targetId)) return unknown();
+      }
       const record = await this.read(noteId, dealId, targetId, signal);
-      if (record.updatedAt !== created.updatedAt || record.targetUpdatedAt !== target.data.createNoteTarget.updatedAt
+      if (record.updatedAt !== created.updatedAt || record.targetUpdatedAt !== target.updatedAt
         || record.createdBy.workspaceMemberId !== creator.id || !sameContent(record, content)) return unknown();
       return { outcome: 'created', record };
     } catch { return unknown(); }

@@ -159,9 +159,57 @@ describe('CRM notes fixed adapter and note editor compatibility', () => {
       expect(init).toMatchObject({ redirect: 'error', cache: 'no-store' });
     }
   });
-  it.each([400, 403, 409, 422])('returns a clean rejection only when the first POST is explicitly rejected with HTTP %s', async status => {
-    const f = fixture(); f.fetcher.mockResolvedValueOnce(new Response('private detail', { status }));
-    expect(await f.create()).toEqual({ outcome: 'rejected' }); expect(f.fetcher).toHaveBeenCalledOnce();
+  it.each([400, 403, 409, 422])('returns a clean rejection only when the first POST is explicitly rejected with HTTP %s and no note exists', async status => {
+    const f = fixture(); f.fetcher.mockResolvedValueOnce(new Response('private detail', { status })).mockResolvedValueOnce(new Response('missing', { status: 404 }));
+    expect(await f.create()).toEqual({ outcome: 'rejected' }); expect(f.fetcher).toHaveBeenCalledTimes(2);
+    expect(f.mutations()).toHaveLength(1);
+  });
+  it('keeps uncertainty when a rejected POST cannot be checked for an existing note', async () => {
+    const f = fixture(); f.fetcher.mockResolvedValueOnce(new Response('duplicate', { status: 400 })).mockResolvedValueOnce(new Response('down', { status: 503 }));
+    expect(await f.create()).toEqual({ outcome: 'outcome_unknown' }); expect(f.mutations()).toHaveLength(1);
+  });
+  // Twenty regenerates markdown from BlockNote: blank lines between paragraphs and escaped punctuation.
+  const twentyMarkdown = (body: string) => body.split('\n').map(line => line.replace(/[*_[\]#`\\]/g, match => `\\${match}`)).join('\n\n');
+  it.each(['Raghav made this change on 2 Dec:\n\nBudget set to “67 rs per sqft”.', 'Rate *67* rs_sqft [approx] #1 \\ path', 'one line'])(
+    'creates and verifies a note whose markdown Twenty rebuilt: %j', async body => {
+      const f = fixture(); const defaultFetch = f.fetcher.getMockImplementation()!;
+      f.fetcher.mockImplementation(async (url, init) => {
+        const response = await defaultFetch(url, init);
+        if (init?.method === 'POST' && new URL(String(url)).pathname === '/rest/notes') f.record.bodyV2.markdown = twentyMarkdown(body);
+        return init?.method === 'POST' && new URL(String(url)).pathname === '/rest/notes' ? Response.json({ data: { createNote: f.record } }, { status: 201 }) : response;
+      });
+      f.targets([]);
+      const result = await f.client.create(noteId, targetId, dealId, { title: content.title, body }, creator, signal());
+      expect(result).toMatchObject({ outcome: 'created' });
+      expect(verifiedPlainNote(f.record)).toEqual({ title: content.title, body });
+    });
+  it('still refuses markdown whose words differ from the BlockNote paragraphs', () => {
+    const f = fixture();
+    expect(() => verifiedPlainNote({ ...f.record, bodyV2: { ...noteBodyPayload('Budget 67'), markdown: 'Budget 76' } })).toThrow(expect.objectContaining({ code: 'CRM_NOTE_FORMAT_UNSUPPORTED' }));
+  });
+  it('finishes its own partly created note on retry by linking it, without creating another note', async () => {
+    const f = fixture(); f.targets([]); const defaultFetch = f.fetcher.getMockImplementation()!;
+    f.fetcher.mockImplementation(async (url, init) => init?.method === 'POST' && new URL(String(url)).pathname === '/rest/notes'
+      ? new Response('duplicate id', { status: 400 }) : defaultFetch(url, init));
+    expect(await f.create()).toMatchObject({ outcome: 'created', record: { id: noteId, targetUpdatedAt: version } });
+    expect(f.mutations().map(([url]) => new URL(String(url)).pathname)).toEqual(['/rest/notes', '/rest/noteTargets']);
+  });
+  it('reuses an existing matching link when a retry finds the note already linked', async () => {
+    const f = fixture(); const defaultFetch = f.fetcher.getMockImplementation()!;
+    f.fetcher.mockImplementation(async (url, init) => init?.method === 'POST' && new URL(String(url)).pathname === '/rest/notes'
+      ? new Response('duplicate id', { status: 400 }) : defaultFetch(url, init));
+    expect(await f.create()).toMatchObject({ outcome: 'created' });
+    expect(f.mutations().map(([url]) => new URL(String(url)).pathname)).toEqual(['/rest/notes']);
+  });
+  it.each(['other-author', 'other-text', 'other-link'])('never adopts a different note under the same ID (%s)', async mode => {
+    const f = fixture(); f.targets([]); const defaultFetch = f.fetcher.getMockImplementation()!;
+    if (mode === 'other-author') f.record.createdBy.workspaceMemberId = otherId;
+    if (mode === 'other-text') f.record.bodyV2 = noteBodyPayload('Someone else wrote this.');
+    if (mode === 'other-link') f.targets([{ ...f.target, targetOpportunityId: otherId }]);
+    f.fetcher.mockImplementation(async (url, init) => init?.method === 'POST' && new URL(String(url)).pathname === '/rest/notes'
+      ? new Response('duplicate id', { status: 400 }) : defaultFetch(url, init));
+    expect(await f.create()).toEqual({ outcome: 'outcome_unknown' });
+    expect(f.mutations()).toHaveLength(1);
   });
   it.each(['denied-link', 'lost-link', 'bad-link', 'lost-note', 'wrong-note'])('retains uncertainty after %s and never cleans up or retries automatically', async mode => {
     const f = fixture(); const defaultFetch = f.fetcher.getMockImplementation()!;

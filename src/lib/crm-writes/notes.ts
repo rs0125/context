@@ -2,6 +2,7 @@
 import { z } from 'zod';
 import { rfqInputSchema } from './rfq';
 import { rfqVersionSchema } from './changes';
+import { HttpError } from '../errors';
 
 export const CRM_NOTE_SCOPE = 'crm.notes:write' as const;
 export const noteTitleSchema = z.string().min(1).max(160).regex(/^[^\x00-\x1f\x7f]+$/).refine(value => !!value.trim(), 'A nonblank title is required.');
@@ -53,6 +54,51 @@ export const noteLiveSchema = z.object({ id: z.string().uuid(), updatedAt: rfqVe
   createdBy: z.object({ workspaceMemberId: z.string().uuid().nullable() }).passthrough(),
 }).passthrough();
 export type NoteLive = z.infer<typeof noteLiveSchema> & { targetUpdatedAt: string };
+const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', nbsp: '\u00a0' };
+const codePoint = (match: string, value: number) => (value > 0 && value <= 0x10ffff ? String.fromCodePoint(value) : match);
+/** Plain text of markdown Twenty generated from plain paragraphs: entity and backslash escapes removed. */
+function markdownText(value: string) {
+  return value.replace(/&#x([0-9a-f]{1,6});/gi, (match, hex: string) => codePoint(match, parseInt(hex, 16)))
+    .replace(/&#(\d{1,7});/g, (match, dec: string) => codePoint(match, Number(dec)))
+    .replace(/&(amp|lt|gt|quot|nbsp);/g, (_, name: string) => ENTITIES[name])
+    .replace(/\\([!-/:-@[-`{-~])/g, '$1');
+}
+const words = (value: string) => value.replace(/\s+/g, ' ').trim();
+function incompatible(): never { throw new HttpError(409, 'CRM_NOTE_FORMAT_UNSUPPORTED', 'This note contains formatting or content that cannot safely be edited here. Open it in CRM.'); }
+/** Refuse formatted/media notes rather than flattening or losing their editor content. */
+export function verifiedPlainNote(record: z.infer<typeof noteLiveSchema>): NoteContent {
+  let blocks: unknown;
+  try { blocks = JSON.parse(record.bodyV2.blocknote ?? 'null'); } catch { incompatible(); }
+  if (!Array.isArray(blocks) || !blocks.length || blocks.length > 2001) incompatible();
+  const lines: string[] = [];
+  for (const value of blocks) {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) incompatible();
+    const block = value as Record<string, unknown>;
+    if (block.type !== 'paragraph' || !Array.isArray(block.content) || (block.children !== undefined && (!Array.isArray(block.children) || block.children.length))
+      || Object.keys(block).some(key => !['id', 'type', 'content', 'children', 'props'].includes(key))) incompatible();
+    if (block.props !== undefined) {
+      if (!block.props || typeof block.props !== 'object' || Array.isArray(block.props)) incompatible();
+      const defaults: Record<string, unknown> = { textColor: 'default', backgroundColor: 'default', textAlignment: 'left' };
+      if (Object.entries(block.props).some(([key, value]) => !Object.hasOwn(defaults, key) || defaults[key] !== value)) incompatible();
+    }
+    let line = '';
+    for (const value of block.content) {
+      if (!value || typeof value !== 'object' || Array.isArray(value)) incompatible();
+      const span = value as Record<string, unknown>;
+      if (span.type !== 'text' || typeof span.text !== 'string' || Object.keys(span).some(key => !['type', 'text', 'styles'].includes(key))
+        || (span.styles !== undefined && (!span.styles || typeof span.styles !== 'object' || Array.isArray(span.styles) || Object.keys(span.styles).length))) incompatible();
+      line += span.text;
+    }
+    lines.push(line);
+  }
+  const body = lines.join('\n');
+  // Twenty rebuilds markdown from BlockNote (blank lines between paragraphs, escaped punctuation). Refuse real divergence, not that.
+  if (record.bodyV2.markdown !== body && words(markdownText(record.bodyV2.markdown ?? '')) !== words(body)) incompatible();
+  const content = noteContentSchema.safeParse({ title: record.title, body });
+  if (!content.success) incompatible();
+  return content.data;
+}
+/** Note text from BlockNote, the editor's source of truth; markdown may be Twenty's regenerated copy. */
 export function noteText(record: NoteLive): NoteContent {
-  return noteContentSchema.parse({ title: record.title, body: record.bodyV2.markdown });
+  return verifiedPlainNote(record);
 }
