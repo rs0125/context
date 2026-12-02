@@ -196,6 +196,45 @@ export const TOOL_CATALOG = {
     loading: 'deferred',
     read: { requiredScopes: [], sourceFamily: 'context' },
   },
+  read_crm_requirement: {
+    title: 'Read a deal I can edit',
+    group: 'CRM deals',
+    description:
+      'Read one live deal the current employee may edit: admins any deal, everyone else deals they own, created, or are primary or secondary assignee on. Returns current details, stage options, assignees and the exact updated_at needed to prepare a change, or editable=false with the reason when the employee cannot edit it (tell them who can). Read immediately before preparing every change; this read never authorizes one. Text marked normalized_display is cleaned display text, not an exact stored value. The description is not editable; offer a note instead.',
+    capability: 'crm',
+    platforms: ['whatsapp'],
+    loading: 'deferred',
+    read: { requiredScopes: ['crm:read', 'crm.requirements:write'], sourceFamily: 'crm' },
+  },
+  preview_crm_requirement_update: {
+    title: 'Preview a deal change',
+    group: 'CRM deals',
+    description:
+      'Read-only: prepare one explicitly requested change to a deal and return the exact before/after diff, confirmation_text and preview_hash. Nothing is saved. Use the id and exact updated_at from read_crm_requirement and supply only the fields the employee asked to change; null clears an optional value. Editable: title, company, city, micromarket, requirement (with a title carrying it), budget, contact name and Indian phone, lead source, lease duration, repeat client, priority 1–5, stage, reason deal lost, next follow-up, last contacted, primary and secondary assignee. Dates are India dates (YYYY-MM-DD) resolved from the message time; add THH:mm only when the user gave a time. Assignees are names or wareongo.com emails; an ambiguous or unknown person is rejected, so ask which person. Preserve budget currency, basis and period. If no_change is true, tell the employee nothing needs changing.',
+    capability: 'crm',
+    platforms: ['whatsapp'],
+    loading: 'deferred',
+    read: { requiredScopes: ['crm:read', 'crm.requirements:write'], sourceFamily: 'crm' },
+  },
+  update_crm_requirement: {
+    title: 'Save a confirmed deal change',
+    group: 'CRM deals',
+    description:
+      'Save one deal change after the employee confirms its previewed diff. Call with exactly the id, expected_updated_at and changes used for preview_crm_requirement_update; the application attaches the preview and asks the employee to confirm before anything is saved. A note describing the change in plain sentences is added to the deal automatically; do not add another note for it. If the deal changed after the preview, read it again and prepare a fresh preview. On outcome_unknown retry only the same operation with unchanged arguments; never prepare a replacement until it is reconciled.',
+    capability: 'crm',
+    platforms: ['whatsapp'],
+    loading: 'deferred',
+    write: {
+      executionMode: 'confirmation',
+      requiredScopes: ['crm:read', 'crm.requirements:write'],
+      sourceFamily: 'crm',
+      effect: 'update',
+      idempotencyArgument: 'operation_id',
+      sourceTextArgument: 'raw_text',
+      // The confirmation shows this read tool's text verbatim; its hash binds the saved change to it.
+      preview: { tool: 'preview_crm_requirement_update', hashArgument: 'preview_hash', textField: 'confirmation_text' },
+    },
+  },
   read_crm_rfq: {
     title: 'Read my agent-created RFQ for editing',
     group: 'CRM RFQs',
