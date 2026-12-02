@@ -211,3 +211,6 @@ function contains(actual: unknown, expected: unknown): boolean {
     && Object.entries(expected).every(([key, value]) => contains((actual as Record<string, unknown>)[key], value));
   return actual === expected;
 }
+
+/** Shared bounded reader for other fixed-purpose CRM adapters. */
+export { json as boundedCrmJson };
