@@ -151,7 +151,7 @@ describe('live employee permissions', () => {
     expect(values).toEqual(['employee@example.test']);
     expect(principal).toEqual({
       employeeId: 7, email: 'employee@example.test', scopes: allScopes, keyId: 'employee-test',
-      twentyUserId: employee.twenty_user_id, isAnalyst: false,
+      twentyUserId: employee.twenty_user_id, isAnalyst: false, isAdmin: false,
     });
   });
 

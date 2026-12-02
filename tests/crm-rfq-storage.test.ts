@@ -78,7 +78,7 @@ describe.skipIf(!connection)('isolated CRM receipt migration and concurrency', (
     });
     expect(await tx(runtime, c => findAgentCreatedRfq(c, actor, legacyResource))).toMatchObject({ operation_id: legacyOperation });
     const marker = (await owner.query("SELECT obj_description('context_crm_private'::regnamespace, 'pg_namespace') AS marker")).rows[0].marker;
-    expect(marker).toBe('context-crm-write-schema-v4');
+    expect(marker).toBe('context-crm-write-schema-v5');
   });
   it('verifies and upgrades v2 without changing existing RFQ edits or encrypted snapshots', async () => {
     const operation = randomUUID();
@@ -131,6 +131,26 @@ describe.skipIf(!connection)('isolated CRM receipt migration and concurrency', (
     expect((await owner.query('SELECT * FROM context_crm_private.write_operations ORDER BY operation_id')).rows).toEqual(before);
     const receipt = await tx(runtime, c => loadCrmChange(c, actor, operation));
     expect(decryptCrmSnapshot(receipt!.encrypted_snapshot!, crmSnapshotContext(receipt!), env)).toEqual({ kind: 'create', note_id: noteId, body: 'Existing note' });
+  });
+  it('upgrades signed v4 receipts to v5, admitting requirement edits without changing old rows', async () => {
+    const before = (await owner.query('SELECT * FROM context_crm_private.write_operations ORDER BY operation_id')).rows;
+    await owner.query(`ALTER TABLE context_crm_private.write_operations
+      DROP CONSTRAINT write_operations_action_check, ADD CONSTRAINT write_operations_action_check CHECK (action IN ('create_crm_rfq', 'update_crm_rfq', 'undo_crm_rfq', 'create_crm_note', 'update_crm_note', 'undo_crm_note', 'delete_crm_rfq', 'delete_crm_note'));
+      COMMENT ON SCHEMA context_crm_private IS 'context-crm-write-schema-v4';
+      COMMENT ON TABLE context_crm_private.write_operations IS 'context-crm-write-receipts-v4:wrong'`);
+    const operation = randomUUID();
+    await expect(tx(runtime, c => claimCrmChange(c, actor, operation, hash, 'update_crm_requirement'))).rejects.toThrow();
+    const signature = await tableSignature();
+    await expect(migrate()).rejects.toThrow('CRM_RELATION_COLLISION');
+    await owner.query(`COMMENT ON TABLE context_crm_private.write_operations IS 'context-crm-write-receipts-v4:${signature}'`);
+    expect(await migrate()).toMatchObject({ verified: true, runtimeGranted: true });
+    expect((await owner.query('SELECT * FROM context_crm_private.write_operations ORDER BY operation_id')).rows).toEqual(before);
+    const id = randomUUID();
+    expect(await tx(runtime, c => claimCrmChange(c, actor, operation, hash, 'update_crm_requirement'))).toMatchObject({ fresh: true });
+    await tx(runtime, c => finishCrmChange(c, actor, operation, hash, 'update_crm_requirement', { outcome: 'updated', id }));
+    expect(await tx(runtime, c => findCrmChange(c, actor, operation, hash, 'update_crm_requirement'))).toMatchObject({ state: 'updated', resource_id: id });
+    const marker = (await owner.query("SELECT obj_description('context_crm_private'::regnamespace, 'pg_namespace') AS marker")).rows[0].marker;
+    expect(marker).toBe('context-crm-write-schema-v5');
   });
   it('admits one concurrent claim across connections and rejects payload or member rebinding', async () => {
     const operation = randomUUID();

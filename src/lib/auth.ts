@@ -8,8 +8,13 @@ import { hasAnalystAccess, readRosterEmployees } from './employee-access';
 export const READ_SCOPES = ['knowledge:read', 'warehouses:read', 'crm:read', 'analytics:read', 'cms:read', 'calls.performance:read', 'reviews:read'] as const;
 /** Supported permissions are not defaults: writes always need an explicit credential grant. */
 export const SCOPES = [...READ_SCOPES, 'gis:write', 'mail:drafts', 'crm.rfq:write', 'crm.notes:write', 'cms:write'] as const;
-export type Scope = typeof SCOPES[number];
-export type Principal = { employeeId: number; email: string; scopes: Scope[]; keyId: string; twentyUserId?: string | null; isAnalyst: boolean };
+/** Grants only Ramesh's signed key registration can carry. Never advertised to OAuth clients or
+ * console keys: their stored grants are constrained to SCOPES. */
+export const RAMESH_ONLY_SCOPES = ['crm.requirements:write'] as const;
+export type Scope = typeof SCOPES[number] | typeof RAMESH_ONLY_SCOPES[number];
+export type Principal = { employeeId: number; email: string; scopes: Scope[]; keyId: string; twentyUserId?: string | null; isAnalyst: boolean;
+  /** Current roster adminAccess. Only CRM requirement edits use it to reach every deal. */
+  isAdmin?: boolean };
 const registration = z.object({
   id: z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/),
   hash: z.string().regex(/^[a-f0-9]{64}$/),
@@ -18,7 +23,7 @@ const registration = z.object({
   scopes: z.array(z.enum(SCOPES)).min(1).max(SCOPES.length).refine(scopes => new Set(scopes).size === scopes.length),
   expiresAt: z.string().datetime(),
 }).strict();
-export type KeyRegistration = z.infer<typeof registration> & { source?: 'database'; employeeId?: number };
+export type KeyRegistration = Omit<z.infer<typeof registration>, 'scopes'> & { scopes: Scope[]; source?: 'database'; employeeId?: number };
 
 type RosterAccess = { email?: string; dashboardAccess: unknown; adminAccess: unknown; analystAccess?: unknown; twenty_user_id: unknown };
 export function rosterTwentyUserId(employee: RosterAccess): string | null {
@@ -44,7 +49,7 @@ export function rosterScopes(employee: RosterAccess): Scope[] {
   if (employee.dashboardAccess === true || employee.adminAccess === true) scopes.push('gis:write');
   // Callers establish current active employee identity before intersecting explicit grants.
   scopes.push('mail:drafts');
-  if (rosterTwentyUserId(employee)) scopes.push('crm.rfq:write', 'crm.notes:write');
+  if (rosterTwentyUserId(employee)) scopes.push('crm.rfq:write', 'crm.notes:write', 'crm.requirements:write');
   if (hasAnalystAccess(employee)) scopes.push('cms:write');
   return scopes;
 }
@@ -128,7 +133,7 @@ export async function resolvePrincipal(client: PoolClient, key: KeyRegistration)
     if (current.rows.length !== 1) throw new HttpError(401, 'UNAUTHORIZED', 'A valid employee API key is required.');
     const storedScopes = registration.shape.scopes.safeParse(current.rows[0].scopes);
     if (!storedScopes.success) throw new HttpError(401, 'UNAUTHORIZED', 'A valid employee API key is required.');
-    credentialScopes = key.scopes.filter(scope => storedScopes.data.includes(scope));
+    credentialScopes = key.scopes.filter(scope => (storedScopes.data as readonly Scope[]).includes(scope));
   }
   // Old environment registrations are pinned once by the security migration.
   // Never bind at request time: a reused email must not inherit an old token.
@@ -150,7 +155,7 @@ export async function resolvePrincipal(client: PoolClient, key: KeyRegistration)
   const currentScopes = rosterScopes(employee);
   const scopes = credentialScopes.filter(scope => currentScopes.includes(scope));
   return { employeeId: employee.id, email: employee.email.toLowerCase(), scopes, keyId: key.id,
-    twentyUserId: rosterTwentyUserId(employee), isAnalyst: hasAnalystAccess(employee) };
+    twentyUserId: rosterTwentyUserId(employee), isAnalyst: hasAnalystAccess(employee), isAdmin: employee.adminAccess === true };
 }
 
 export function requireScope(principal: Principal, scope: Scope) {

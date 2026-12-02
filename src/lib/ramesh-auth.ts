@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { importJWK, jwtVerify } from 'jose';
 import { z } from 'zod';
 import type { PoolClient } from 'pg';
-import { type KeyRegistration, resolvePrincipal, SCOPES } from './auth';
+import { type KeyRegistration, resolvePrincipal, RAMESH_ONLY_SCOPES, SCOPES } from './auth';
 import { consoleOrigin } from './console-auth';
 import { withReadOnlyTransaction } from './db';
 import { HttpError } from './errors';
@@ -14,7 +14,7 @@ export const RAMESH_ISSUER = 'wareongo:ramesh';
 export const RAMESH_TYPE = 'ramesh-request+jwt';
 // Use the same capability vocabulary as every other Context Engine client.
 // Current employee permissions remain the authority; Ramesh adds no domain restriction.
-export const RAMESH_SCOPES = SCOPES;
+export const RAMESH_SCOPES = [...SCOPES, ...RAMESH_ONLY_SCOPES] as const;
 export const rameshResource = () => `${consoleOrigin()}/mcp/ramesh`;
 const digest = (value: Uint8Array | string) => createHash('sha256').update(value).digest('base64url');
 const identifier = z.string().regex(/^[A-Za-z0-9_-]{1,48}$/);

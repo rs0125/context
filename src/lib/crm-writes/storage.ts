@@ -5,7 +5,7 @@ import type { Principal } from '../auth';
 import { HttpError } from '../errors';
 import { RFQ_ACTION } from './rfq';
 
-export const crmWriteActionSchema = z.enum(['create_crm_rfq', 'update_crm_rfq', 'undo_crm_rfq', 'create_crm_note', 'update_crm_note', 'undo_crm_note', 'delete_crm_rfq', 'delete_crm_note']);
+export const crmWriteActionSchema = z.enum(['create_crm_rfq', 'update_crm_rfq', 'undo_crm_rfq', 'create_crm_note', 'update_crm_note', 'undo_crm_note', 'delete_crm_rfq', 'delete_crm_note', 'update_crm_requirement']);
 export type CrmWriteAction = z.infer<typeof crmWriteActionSchema>;
 const receipt = z.object({ employee_id: z.number().int().positive(), employee_email: z.string().email(),
   operation_id: z.string().uuid(), member_id: z.string().uuid(), action: crmWriteActionSchema, request_hash: z.string().regex(/^[a-f0-9]{64}$/),
@@ -15,7 +15,7 @@ const receipt = z.object({ employee_id: z.number().int().positive(), employee_em
 export type CrmWriteReceipt = Omit<z.infer<typeof receipt>, 'encrypted_snapshot'> & { encrypted_snapshot?: string | null };
 const columns = 'employee_id, employee_email, operation_id, member_id, action, request_hash, state, resource_id, encrypted_snapshot';
 const successfulState = { create_crm_rfq: 'created', update_crm_rfq: 'updated', undo_crm_rfq: 'undone',
-  create_crm_note: 'created', update_crm_note: 'updated', undo_crm_note: 'undone', delete_crm_rfq: 'deleted', delete_crm_note: 'deleted' } as const;
+  create_crm_note: 'created', update_crm_note: 'updated', undo_crm_note: 'undone', delete_crm_rfq: 'deleted', delete_crm_note: 'deleted', update_crm_requirement: 'updated' } as const;
 function unavailable(): never { throw new HttpError(503, 'CRM_RECEIPT_UNAVAILABLE', 'The change receipt could not be verified.'); }
 function verifyReceipt(row: unknown, actor: Principal, operation?: string, hash?: string, action?: CrmWriteAction): CrmWriteReceipt {
   const stored = receipt.safeParse(row);
