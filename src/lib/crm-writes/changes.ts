@@ -76,7 +76,12 @@ export function rfqEditProblems(input: RfqUpdateInput): string[] {
 }
 
 export function rfqEditPayload(input: RfqUpdateInput, current: RfqLiveRecord): Record<string, unknown> {
-  const patch: Record<string, unknown> = {}, changes = input.changes;
+  return rfqChangesPayload(input.changes, current);
+}
+
+/** Native patch for the shared detail fields. Requirement edits reuse this mapping. */
+export function rfqChangesPayload(changes: RfqUpdateInput['changes'], current: RfqLiveRecord): Record<string, unknown> {
+  const patch: Record<string, unknown> = {};
   for (const [from, to] of [['title', 'name'], ['company_name', 'companyName'], ['city', 'city'],
     ['micro_market', 'microMarket'], ['budget', 'budget'], ['lead_source', 'leadSource'], ['lease_duration', 'duration']] as const) {
     if (changes[from] !== undefined) patch[to] = changes[from];
